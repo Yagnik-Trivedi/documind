@@ -34,8 +34,13 @@ and for free. Real-model quality is measured separately by the eval harness.
 ### D6: Plain SQL migrations instead of Alembic (Oct 11)
 The schema is small and hand-written SQL is easier to read and explain. Revisit if the schema churns a lot.
 
-### D7: Background tasks now, queue later (Oct 11)
-FastAPI BackgroundTasks are enough for a curated corpus ingested by admins. A queue comes later, for retries and restart safety.
+### D7: Durable ingestion jobs in Postgres instead of a separate queue (Dec 31)
+Ingestion jobs are persisted in `ingestion_jobs` in PostgreSQL rather than running only in in-memory
+FastAPI `BackgroundTasks` or adding Redis/arq. Workers claim jobs atomically with `FOR UPDATE SKIP LOCKED`,
+renew leases with a heartbeat, retry transient failures with bounded exponential backoff, and recover
+pending or lease-expired jobs on server restart. Permanent failures (such as an uploaded file missing on
+disk) fail immediately without retrying, and search queries filter on `documents.status = 'ready'` so
+partial or in-flight documents never appear in answers.
 
 ### D8: Models chosen (Oct 11)
 - CHAT_MODEL: `gemini-3.8-flash`

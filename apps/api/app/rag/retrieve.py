@@ -13,16 +13,19 @@ Mode = Literal["hybrid", "dense", "lexical"]
 
 HYBRID_SQL = """
 WITH semantic AS (
-  SELECT id, ROW_NUMBER() OVER (ORDER BY embedding <=> %(qvec)s) AS r
-  FROM chunks
-  WHERE workspace_id = %(ws)s
-  ORDER BY embedding <=> %(qvec)s
+  SELECT c.id, ROW_NUMBER() OVER (ORDER BY c.embedding <=> %(qvec)s) AS r
+  FROM chunks c
+  JOIN documents d ON d.id = c.document_id
+  WHERE c.workspace_id = %(ws)s AND d.status = 'ready'
+  ORDER BY c.embedding <=> %(qvec)s
   LIMIT %(k)s
 ),
 lexical AS (
   SELECT c.id, ROW_NUMBER() OVER (ORDER BY ts_rank_cd(c.tsv, q) DESC) AS r
-  FROM chunks c, websearch_to_tsquery(%(cfg)s::regconfig, %(q)s) AS q
-  WHERE c.workspace_id = %(ws)s AND c.tsv @@ q
+  FROM chunks c
+  JOIN documents d ON d.id = c.document_id,
+       websearch_to_tsquery(%(cfg)s::regconfig, %(q)s) AS q
+  WHERE c.workspace_id = %(ws)s AND d.status = 'ready' AND c.tsv @@ q
   ORDER BY ts_rank_cd(c.tsv, q) DESC
   LIMIT %(k)s
 ),

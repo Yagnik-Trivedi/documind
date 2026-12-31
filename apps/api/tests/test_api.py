@@ -230,3 +230,142 @@ def test_samples_folder_is_read_once_and_its_files_come_back(client, tmp_path):
 def test_page_is_served(client):
     assert "DocuMind" in client.get("/").text
     assert client.get("/app.js").status_code == 200
+
+
+def test_ingestion_progress_and_non_ready_excluded_from_search(client):
+    from app.main import app
+
+    pdf = _make_pdf()
+    up = client.post("/documents", files={"file": ("progress.pdf", pdf, "application/pdf")}).json()
+    doc = client.get(f"/documents/{up['id']}").json()
+    assert doc["status"] == "ready"
+    assert doc["stage"] == "ready"
+    assert doc["progress_total"] >= 2
+    assert doc["progress_done"] == doc["progress_total"]
+    assert doc["attempt"] == 1
+
+    # Simulate an in-flight document that has chunks saved before becoming ready.
+    with psycopg.connect(TEST_DB, autocommit=True) as conn:
+        fake_id = conn.execute(
+            "INSERT INTO documents (workspace_id, title, filename, mime_type, sha256, storage_path, status) "
+            "VALUES ('public', 'Inflight Doc', 'inflight.txt', 'text/plain', 'deadbeef', '/tmp/none.txt', 'embedding') "
+            "RETURNING id"
+        ).fetchone()[0]
+        vec = app.state.embedder.embed(["ZEBRA-NONREADY-999"])[0].tolist()
+        conn.execute(
+            "INSERT INTO chunks (workspace_id, document_id, ordinal, section_path, page_start, page_end, content, token_count, embedding) "
+            "VALUES ('public', %s, 0, '', 1, 1, 'ZEBRA-NONREADY-999 secret', 4, %s)",
+            (fake_id, vec),
+        )
+    try:
+        res = client.post("/chat/sync", json={"message": "ZEBRA-NONREADY-999", "mode": "lexical"}).json()
+        assert all(c["document_id"] != str(fake_id) for c in res["citations"])
+    finally:
+        with psycopg.connect(TEST_DB, autocommit=True) as conn:
+            conn.execute("DELETE FROM documents WHERE id = %s", (fake_id,))
+
+
+def test_restart_recovery_duplicate_claims_retries_and_missing_file(client, tmp_path, monkeypatch):
+    import asyncio
+
+    from app.config import get_settings
+    from app.ingest import PermanentIngestError, claim_job, enqueue_document, process_document, run_job
+    from app.main import app
+    from app.rag.embed import FakeEmbedder
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "ingest_retry_base_s", 0.01)
+
+    # 1. Duplicate worker claims are prevented; expired lease is recovered on restart.
+    f1 = tmp_path / "recover.txt"
+    f1.write_text("# Recovery\n\nDurable jobs survive a restart.\n", encoding="utf-8")
+    with psycopg.connect(TEST_DB, autocommit=True) as conn:
+        doc1 = conn.execute(
+            "INSERT INTO documents (workspace_id, title, filename, mime_type, sha256, storage_path, status) "
+            "VALUES ('public', 'Recover Doc', 'recover.txt', 'text/plain', 'sha-recover-1', %s, 'parsing') "
+            "RETURNING id",
+            (str(f1),),
+        ).fetchone()[0]
+    doc1_id = str(doc1)
+
+    async def test_claims():
+        await enqueue_document(app.state.pool, doc1_id, max_attempts=3)
+        c1, c2 = await asyncio.gather(
+            claim_job(app.state.pool, "worker-a", 60, doc_id=doc1_id),
+            claim_job(app.state.pool, "worker-b", 60, doc_id=doc1_id),
+        )
+        assert (c1 is None) != (c2 is None)
+        # Simulate crash: backdate lease_expires_at so a restarted worker reclaims it.
+        async with app.state.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE ingestion_jobs SET lease_expires_at = now() - interval '5 seconds' WHERE document_id = %s",
+                (doc1_id,),
+            )
+        reclaimed = await claim_job(app.state.pool, "worker-restarted", 60, doc_id=doc1_id)
+        assert reclaimed is not None and reclaimed["attempt"] == 2
+        await run_job(app.state.pool, settings, app.state.embedder, reclaimed)
+
+    client.portal.call(test_claims)
+    got1 = client.get(f"/documents/{doc1_id}").json()
+    assert got1["status"] == "ready" and got1["chunk_count"] >= 1
+
+    # 2. Transient failure is retried and then succeeds.
+    f2 = tmp_path / "retry.txt"
+    f2.write_text("# Retry\n\nTransient embedder error.\n", encoding="utf-8")
+    with psycopg.connect(TEST_DB, autocommit=True) as conn:
+        doc2 = conn.execute(
+            "INSERT INTO documents (workspace_id, title, filename, mime_type, sha256, storage_path, status) "
+            "VALUES ('public', 'Retry Doc', 'retry.txt', 'text/plain', 'sha-retry-2', %s, 'queued') "
+            "RETURNING id",
+            (str(f2),),
+        ).fetchone()[0]
+    doc2_id = str(doc2)
+
+    class FlakyEmbedder(FakeEmbedder):
+        def __init__(self, s):
+            super().__init__(s)
+            self.calls = 0
+
+        def embed(self, texts):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("temporary 503")
+            return super().embed(texts)
+
+    flaky = FlakyEmbedder(settings)
+
+    async def test_retry():
+        await enqueue_document(app.state.pool, doc2_id, max_attempts=3)
+        with pytest.raises(RuntimeError):
+            await process_document(app.state.pool, settings, flaky, doc2_id, worker_id="w1")
+        await asyncio.sleep(0.05)
+        await process_document(app.state.pool, settings, flaky, doc2_id, worker_id="w2")
+
+    client.portal.call(test_retry)
+    got2 = client.get(f"/documents/{doc2_id}").json()
+    assert got2["status"] == "ready" and got2["attempt"] == 2
+
+    # 3. Missing file fails permanently with a clear error and does not retry.
+    with psycopg.connect(TEST_DB, autocommit=True) as conn:
+        doc3 = conn.execute(
+            "INSERT INTO documents (workspace_id, title, filename, mime_type, sha256, storage_path, status) "
+            "VALUES ('public', 'Gone Doc', 'gone.pdf', 'application/pdf', 'sha-gone-3', %s, 'queued') "
+            "RETURNING id",
+            (str(tmp_path / "does-not-exist.pdf"),),
+        ).fetchone()[0]
+    doc3_id = str(doc3)
+
+    async def test_missing():
+        await enqueue_document(app.state.pool, doc3_id, max_attempts=3)
+        with pytest.raises(PermanentIngestError):
+            await process_document(app.state.pool, settings, app.state.embedder, doc3_id, worker_id="w3")
+        assert await claim_job(app.state.pool, "w4", 60, doc_id=doc3_id) is None
+
+    client.portal.call(test_missing)
+    got3 = client.get(f"/documents/{doc3_id}").json()
+    assert got3["status"] == "failed"
+    assert "missing on disk" in got3["error"].lower()
+    assert got3["attempt"] == 1
+
+    for did in (doc1_id, doc2_id, doc3_id):
+        client.delete(f"/documents/{did}")

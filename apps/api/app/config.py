@@ -55,6 +55,14 @@ class Settings(BaseSettings):
     storage_dir: str = "./data/uploads"
     max_upload_mb: int = 25
 
+    # --- Ingestion ------------------------------------------------------------
+    ingest_lease_s: int = 60
+    ingest_max_attempts: int = 3
+    ingest_retry_base_s: float = 2.0
+    ingest_retry_max_s: float = 30.0
+    ingest_poll_s: float = 1.0
+    embed_batch_size: int = 64
+
     # --- Web ------------------------------------------------------------------
     cors_origins: str = "http://localhost:3000"
     default_workspace: str = "public"

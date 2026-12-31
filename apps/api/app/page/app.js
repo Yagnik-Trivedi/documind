@@ -26,7 +26,8 @@ async function documents() {
   $("#docs").replaceChildren(...docs.map((d) => {
     const title = el("button", { type: "button", className: "title" }, d.title);
     title.onclick = () => source({ document_id: d.id, title: d.title }, title);
-    const state = d.status === "ready" ? plural(d.page_count, "page") : d.error || words[d.status];
+    const progress = d.status === "embedding" && d.progress_total > 0 ? ` (${d.progress_done}/${d.progress_total})` : "";
+    const state = d.status === "ready" ? plural(d.page_count, "page") : d.error || `${words[d.status]}${progress}`;
     const item = el("li", {}, title, el("span", { className: d.status }, state));
     if (d.unread_pages.length) item.append(el("span", { className: "failed" }, `Scanned, could not be read: page${d.unread_pages.length === 1 ? "" : "s"} ${d.unread_pages.join(", ")}`));
     if (demo) return item;
