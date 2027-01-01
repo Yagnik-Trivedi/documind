@@ -1,7 +1,9 @@
 import asyncio
+import contextlib
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
+from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -9,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
 from app.db import make_pool
-from app.ingest import ingest_folder
+from app.ingest import ingest_folder, worker_loop
 from app.migrate import migrate
 from app.rag.embed import make_embedder
 from app.rag.llm import make_llm
@@ -31,11 +33,24 @@ async def lifespan(app: FastAPI):
     await app.state.pool.open()
     app.state.embedder = make_embedder(settings)
     app.state.llm = make_llm(settings)
+    app.state.ingest_wake = asyncio.Event()
+    app.state.ingest_worker = asyncio.create_task(
+        worker_loop(
+            app.state.pool,
+            settings,
+            app.state.embedder,
+            f"api-{uuid4().hex[:8]}",
+            app.state.ingest_wake,
+        )
+    )
     if settings.demo_questions_per_day:  # in the background: the page opens while the samples are read
         app.state.samples = asyncio.create_task(
             ingest_folder(app.state.pool, settings, app.state.embedder, SAMPLES)
         )
     yield
+    app.state.ingest_worker.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await app.state.ingest_worker
     await app.state.pool.close()
 
 
