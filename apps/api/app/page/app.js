@@ -173,10 +173,16 @@ async function openConversation(id) {
 }
 $("#new").onclick = () => { close(); $("#talk").replaceChildren(welcome); current(null); $("#question").focus(); };
 
+let activeAnswer = null;
+$("#stop").onclick = () => activeAnswer?.abort();
+
 $("#ask").onsubmit = async (e) => {
   e.preventDefault();
   const button = $("#ask button"), message = $("#question").value.trim(), talk = $("#talk");
   if (!message || button.disabled) return;
+  const controller = new AbortController();
+  activeAnswer = controller;
+  $("#stop").hidden = false;
   welcome.remove();
   const answer = el("p", { className: "answer", ariaBusy: "true" }, "Looking through your documents…");
   talk.append(bubble(message), answer);
@@ -184,7 +190,7 @@ $("#ask").onsubmit = async (e) => {
   button.disabled = $("#new").disabled = $("#chats").inert = true; // one conversation at a time
   let text = "", rest = "", citations = [], finished = false;
   try {
-    const r = await api("chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message, conversation_id: conversation }) });
+    const r = await api("chat", { method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal, body: JSON.stringify({ message, conversation_id: conversation }) });
     const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
     for (;;) {
       const { value, done } = await reader.read();
@@ -200,9 +206,22 @@ $("#ask").onsubmit = async (e) => {
       }
       talk.scrollTop = talk.scrollHeight;
     }
+    if (controller.signal.aborted && !finished) throw new DOMException("Stopped", "AbortError");
     if (!finished) throw new Error("The answer stopped early. Please ask again.");
     $("#question").value = "";
-  } catch (x) { answer.textContent = x.message; answer.classList.add("failed"); }
+  } catch (x) {
+    if (controller.signal.aborted && !finished) {
+      answer.textContent = text;
+      answer.append(el("span", { className: "stopped", role: "status" }, "Stopped — answer may be incomplete."));
+      $("#question").value = "";
+    } else if (!finished) {
+      answer.textContent = x.message;
+      answer.classList.add("failed");
+    }
+  } finally {
+    activeAnswer = null;
+    $("#stop").hidden = true;
+  }
   answer.ariaBusy = "false";
   button.disabled = $("#new").disabled = $("#chats").inert = false;
   $("#question").focus();
