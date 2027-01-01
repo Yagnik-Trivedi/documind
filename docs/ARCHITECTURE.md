@@ -5,7 +5,7 @@
 flowchart LR
   subgraph Web["Website (apps/api/app/page)"]
     CHAT[Chat page<br/>SSE client]
-    VIEW[PDF viewer<br/>opens cited page]
+    VIEW[PDF viewer<br/>opens cited page, marks the passage]
     WS[Workspaces + sign-in<br/>planned]
   end
   subgraph API["apps/api (FastAPI)"]

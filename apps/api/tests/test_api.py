@@ -230,3 +230,8 @@ def test_samples_folder_is_read_once_and_its_files_come_back(client, tmp_path):
 def test_page_is_served(client):
     assert "DocuMind" in client.get("/").text
     assert client.get("/app.js").status_code == 200
+    for path in ("viewer.js", "passage.js", "pdfjs/pdf.min.mjs", "pdfjs/pdf.worker.min.mjs"):
+        r = client.get(f"/{path}")
+        # Browsers refuse a module that is served as another type
+        assert r.status_code == 200 and "javascript" in r.headers["content-type"], path
+    assert "Apache License" in client.get("/pdfjs/LICENSE").text
