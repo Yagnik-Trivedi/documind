@@ -54,7 +54,7 @@ async def upload(
     path = Path(settings.storage_dir) / f"{sha}{ext}"
     await asyncio.to_thread(_write_file, path, data)
 
-    async with pool.connection() as conn:
+    async with pool.connection() as conn, conn.transaction():
         cur = await conn.execute(
             "INSERT INTO documents (workspace_id, title, filename, mime_type, sha256, storage_path, source_url) "
             "VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (workspace_id, sha256) DO NOTHING "
@@ -87,13 +87,13 @@ async def upload(
         else:
             doc_id = str(inserted["id"])
 
-    await enqueue_document(pool, doc_id, max_attempts=settings.ingest_max_attempts)
+        await enqueue_document(pool, doc_id, max_attempts=settings.ingest_max_attempts, conn=conn)
+        cur = await conn.execute(f"SELECT {DOC_COLS} FROM {DOC_FROM} WHERE d.id = %s", (doc_id,))
+        row = await cur.fetchone()
+
     wake = getattr(request.app.state, "ingest_wake", None)
     if wake is not None:
         wake.set()
-    async with pool.connection() as conn:
-        cur = await conn.execute(f"SELECT {DOC_COLS} FROM {DOC_FROM} WHERE d.id = %s", (doc_id,))
-        row = await cur.fetchone()
     return {**row, "duplicate": False}
 
 

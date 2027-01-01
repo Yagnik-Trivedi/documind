@@ -511,11 +511,10 @@ def test_restart_recovery_duplicate_claims_retries_and_missing_file(client, tmp_
             )
             try:
                 for _ in range(50):
-                    row = await (
-                        await (await app.state.pool.connection().__aenter__()).execute(
-                            "SELECT status FROM documents WHERE id = %s", (doc5_id,)
-                        )
-                    ).fetchone()
+                    async with app.state.pool.connection() as conn:
+                        row = await (
+                            await conn.execute("SELECT status FROM documents WHERE id = %s", (doc5_id,))
+                        ).fetchone()
                     if row["status"] == "ready":
                         break
                     await asyncio.sleep(0.02)

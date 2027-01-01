@@ -53,20 +53,27 @@ async def _set_job(pool: AsyncConnectionPool, doc_id: str, *, worker_id: str | N
             raise LeaseLostError(f"lost lease on document {doc_id} for worker {worker_id}")
 
 
-async def enqueue_document(pool: AsyncConnectionPool, doc_id: str, max_attempts: int = 3) -> None:
+ENQUEUE_SQL = (
+    "INSERT INTO ingestion_jobs "
+    "(document_id, status, stage, progress_done, progress_total, attempt, max_attempts, next_run_at) "
+    "VALUES (%s, 'pending', 'queued', 0, 0, 0, %s, now()) "
+    "ON CONFLICT (document_id) DO UPDATE SET "
+    "status = 'pending', stage = 'queued', progress_done = 0, progress_total = 0, "
+    "attempt = 0, max_attempts = EXCLUDED.max_attempts, next_run_at = now(), "
+    "locked_by = NULL, lease_expires_at = NULL, last_error = NULL, updated_at = now() "
+    "WHERE ingestion_jobs.status IN ('completed', 'failed')"
+)
+
+
+async def enqueue_document(
+    pool: AsyncConnectionPool, doc_id: str, max_attempts: int = 3, *, conn=None
+) -> None:
     """Create a durable ingestion job, or reset a completed/failed one; leave active jobs alone."""
-    async with pool.connection() as conn:
-        await conn.execute(
-            "INSERT INTO ingestion_jobs "
-            "(document_id, status, stage, progress_done, progress_total, attempt, max_attempts, next_run_at) "
-            "VALUES (%s, 'pending', 'queued', 0, 0, 0, %s, now()) "
-            "ON CONFLICT (document_id) DO UPDATE SET "
-            "status = 'pending', stage = 'queued', progress_done = 0, progress_total = 0, "
-            "attempt = 0, max_attempts = EXCLUDED.max_attempts, next_run_at = now(), "
-            "locked_by = NULL, lease_expires_at = NULL, last_error = NULL, updated_at = now() "
-            "WHERE ingestion_jobs.status IN ('completed', 'failed')",
-            (doc_id, max_attempts),
-        )
+    if conn is not None:
+        await conn.execute(ENQUEUE_SQL, (doc_id, max_attempts))
+        return
+    async with pool.connection() as c:
+        await c.execute(ENQUEUE_SQL, (doc_id, max_attempts))
 
 
 async def fail_exhausted_jobs(pool: AsyncConnectionPool) -> int:
@@ -155,8 +162,15 @@ async def _heartbeat(pool: AsyncConnectionPool, job_id: str, worker_id: str, lea
     interval = max(1.0, lease_s / 3.0)
     while True:
         await asyncio.sleep(interval)
-        if not await renew_lease(pool, job_id, worker_id, lease_s):
-            return
+        try:
+            if not await renew_lease(pool, job_id, worker_id, lease_s):
+                return
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.warning(
+                "heartbeat failed for job %s (worker %s); will retry", job_id, worker_id, exc_info=True
+            )
 
 
 async def ingest_document(
