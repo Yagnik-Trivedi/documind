@@ -30,4 +30,15 @@ copying the PDF's exact words for the paraphrase type.
 | Phantom citations | `[n]` markers pointing at nothing | no |
 | TTFT / latency | time to first token, total | no |
 
-Results go to `results.md` (one row per run) and the `eval_runs` table. The runner (`run_eval.py`) is not written yet: see the issues.
+Results go to `results.md` (one row per run) and the `eval_runs` table. 
+## Running it
+With the database running and the sample PDFs ingested, run from `apps/api`:
+
+```bash
+uv run python -m scripts.ingest_folder samples
+uv run python ../../evals/run_eval.py --golden ../../evals/golden.sample.jsonl
+```
+
+`--mode` can be `hybrid` (default), `dense` or `lexical`. Without `--golden` it reads `golden.jsonl`, which is not written yet.
+The runner measures Recall@5 and MRR; the other columns stay empty.
+With the `fake` embedder it adds no row to `results.md`.

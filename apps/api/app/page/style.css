@@ -56,6 +56,10 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 .question { width: fit-content; max-width: 90%; margin: 28px 0 10px auto; padding: 10px 16px 7px; background: var(--file); border-radius: 14px 14px 2px 14px; overflow-wrap: anywhere; }
 .question:first-child { margin-top: 0; }
 .answer { margin: 0; font-size: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; font-size: 16px; }
+.feedback button { padding: 6px 12px; }
+.feedback [aria-pressed=true] { background: var(--go); color: var(--on); font-weight: 600; }
+.feedback .failed { color: var(--bad); }
 .answer b { font-weight: 600; }
 .cite { min-height: 28px; margin: 0 2px; padding: 2px 9px 0; font-size: 15px; line-height: 1.4; color: var(--ink); background: var(--mark); border-radius: 2px; }
 .cite[aria-expanded=true] { box-shadow: 0 0 0 2px var(--ink); }

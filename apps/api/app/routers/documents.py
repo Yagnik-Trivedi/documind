@@ -2,14 +2,13 @@ import asyncio
 import hashlib
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from psycopg_pool import AsyncConnectionPool
 
 from app.config import Settings
-from app.deps import embedder_dep, not_in_demo, pool_dep, settings_dep, workspace_dep
-from app.ingest import enqueue_document, process_document
-from app.rag.embed import Embedder
+from app.deps import not_in_demo, pool_dep, settings_dep, workspace_dep
+from app.ingest import enqueue_document
 from app.rag.parse import SUPPORTED
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -32,22 +31,14 @@ def _write_file(path: Path, data: bytes) -> None:
     path.write_bytes(data)
 
 
-async def _safe_ingest(pool, settings, embedder, doc_id: str) -> None:
-    try:
-        await process_document(pool, settings, embedder, doc_id)
-    except Exception:
-        pass  # status='failed' (or retry state) + error are already stored on the rows
-
-
 @router.post("", status_code=201, dependencies=[Depends(not_in_demo)])
 async def upload(
-    background: BackgroundTasks,
+    request: Request,
     file: UploadFile,
     title: str | None = Form(default=None),
     source_url: str | None = Form(default=None),
     pool: AsyncConnectionPool = Depends(pool_dep),
     settings: Settings = Depends(settings_dep),
-    embedder: Embedder = Depends(embedder_dep),
     workspace: str = Depends(workspace_dep),
 ):
     ext = Path(file.filename or "").suffix.lower()
@@ -84,15 +75,25 @@ async def upload(
                 f"SELECT {DOC_COLS} FROM {DOC_FROM} WHERE d.workspace_id = %s AND d.sha256 = %s",
                 (workspace, sha),
             )
-            return {**(await cur.fetchone()), "duplicate": True}
+            existing = await cur.fetchone()
+            if existing["status"] != "failed":
+                return {**existing, "duplicate": True}
+            await conn.execute(
+                "UPDATE documents SET status = 'queued', error = NULL, storage_path = %s, "
+                "title = COALESCE(%s, title), source_url = COALESCE(%s, source_url) WHERE id = %s",
+                (str(path.resolve()), title, source_url, existing["id"]),
+            )
+            doc_id = str(existing["id"])
+        else:
+            doc_id = str(inserted["id"])
 
-    doc_id = str(inserted["id"])
     await enqueue_document(pool, doc_id, max_attempts=settings.ingest_max_attempts)
+    wake = getattr(request.app.state, "ingest_wake", None)
+    if wake is not None:
+        wake.set()
     async with pool.connection() as conn:
         cur = await conn.execute(f"SELECT {DOC_COLS} FROM {DOC_FROM} WHERE d.id = %s", (doc_id,))
         row = await cur.fetchone()
-
-    background.add_task(_safe_ingest, pool, settings, embedder, doc_id)
     return {**row, "duplicate": False}
 
 

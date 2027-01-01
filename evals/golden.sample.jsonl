@@ -1,0 +1,6 @@
+{"id": "s001", "question": "What is the family income limit for the Asha Merit Scholarship?", "lang": "en", "type": "single", "answer": "", "relevant": [{"filename": "sample-scholarship.pdf", "page": 2}]}
+{"id": "s002", "question": "What is the last date to apply for the scholarship?", "lang": "en", "type": "single", "answer": "", "relevant": [{"filename": "sample-scholarship.pdf", "page": 5}]}
+{"id": "s003", "question": "How much does a lost hostel key cost?", "lang": "en", "type": "single", "answer": "", "relevant": [{"filename": "sample-hostel-rules.pdf", "page": 1}]}
+{"id": "s004", "question": "When does the hostel gate close?", "lang": "en", "type": "single", "answer": "", "relevant": [{"filename": "sample-hostel-rules.pdf", "page": 2}]}
+{"id": "s005", "question": "How many days of sick leave are there in a year?", "lang": "en", "type": "single", "answer": "", "relevant": [{"filename": "sample-leave-policy.pdf", "page": 1}]}
+{"id": "s006", "question": "How much earned leave can be carried over to the next year?", "lang": "en", "type": "single", "answer": "", "relevant": [{"filename": "sample-leave-policy.pdf", "page": 3}]}

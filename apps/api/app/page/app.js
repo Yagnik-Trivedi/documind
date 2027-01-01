@@ -131,6 +131,34 @@ async function conversations() {
   }));
   current(conversation);
 }
+function feedback(answer, id, saved) {
+  const status = el("span", { role: "status" });
+  const choices = [1, -1].map((value) => {
+    const button = el("button", { type: "button", className: "plain", ariaPressed: String(saved === value) },
+      value === 1 ? "Helpful" : "Not helpful");
+    button.onclick = async () => {
+      if (status.ariaBusy === "true" || button.ariaPressed === "true") return;
+      status.ariaBusy = "true";
+      status.className = "";
+      status.textContent = "Saving…";
+      try {
+        await api(`messages/${id}/feedback`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value }),
+        });
+        for (const choice of choices) choice.ariaPressed = String(choice === button);
+        status.textContent = `Saved: ${button.textContent}.`;
+      } catch {
+        status.className = "failed";
+        status.textContent = "Could not save feedback. Please try again.";
+      } finally {
+        status.ariaBusy = "false";
+      }
+    };
+    return button;
+  });
+  answer.append(el("span", { className: "feedback", role: "group", ariaLabel: "Rate this answer" }, ...choices, status));
+}
+
 async function openConversation(id) {
   const { messages } = await (await api(`conversations/${id}`)).json();
   close();
@@ -138,6 +166,7 @@ async function openConversation(id) {
     if (m.role === "user") return bubble(m.content);
     const answer = el("p", { className: "answer" });
     cite(answer, m.content, m.citations);
+    feedback(answer, m.id, m.feedback);
     return answer;
   }));
   current(id);
@@ -168,7 +197,7 @@ $("#ask").onsubmit = async (e) => {
         if (name === "token") { answer.textContent = text += d.t; answer.classList.add("started"); }
         if (name === "citations") citations = d;
         if (name === "error") throw new Error(d.message);
-        if (name === "done") { finished = true; conversation = d.conversation_id; cite(answer, d.answer, citations); }
+        if (name === "done") { finished = true; conversation = d.conversation_id; cite(answer, d.answer, citations); feedback(answer, d.message_id); }
       }
       talk.scrollTop = talk.scrollHeight;
     }

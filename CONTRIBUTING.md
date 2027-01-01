@@ -13,20 +13,24 @@ An assigned issue with no news for seven days gets a reminder, then goes back to
 
 ## Run it
 
-You need Docker, [uv](https://docs.astral.sh/uv/) and Git. You do **not** need an AI key: the `fake` providers run everything offline.
+Install Git, [uv](https://docs.astral.sh/uv/) and Docker with the `docker compose` plugin. Start Docker and check that `docker info` can reach the engine and `docker compose version` prints a version. The first setup needs internet access to download the database image and Python packages. The `fake` providers run without an AI key or an internet connection once setup is complete.
 
 ```bash
-docker compose up -d db
+git clone https://github.com/Yagnik-Trivedi/documind.git
+cd documind
 cp .env.example .env           # Copy-Item .env.example .env in PowerShell
 ```
 
-In `.env` set `LLM_PROVIDER=fake` and `EMBED_PROVIDER=fake`, then:
+In the `.env` file in the project root, set `LLM_PROVIDER=fake` and `EMBED_PROVIDER=fake`. From that same directory, start the database and wait for it to become healthy before launching the API:
 
 ```bash
+docker compose up -d --wait db
 cd apps/api
-uv sync
-uv run uvicorn app.main:app --reload     # http://localhost:8000
+uv sync --frozen
+uv run uvicorn app.main:app --reload
 ```
+
+Open <http://localhost:8000> to see DocuMind. If the API cannot connect to the database, run `docker compose ps` and `docker compose logs db` from the project root. Stop the API with Ctrl+C and run `docker compose stop db` from the project root when you're done.
 
 The `fake` answers only repeat the first passage found. To see real answers, use your own Gemini key or Ollama: [.env.example](.env.example) explains both.
 
@@ -38,7 +42,7 @@ uv run ruff check . && uv run ruff format --check .
 uv run pytest -q
 ```
 
-Seven tests need the database and are skipped without it. Run them when you touch SQL or the routes. **The tests empty the database they are given**, so use `documind_test` only:
+The database tests are skipped if `TEST_DATABASE_URL` is unset. Run them when you touch SQL or the routes. Compose creates `documind_test` when it initializes a fresh database volume. With the database running, launch the tests from `apps/api`. **The tests empty the database they are given**, so use `documind_test` only:
 
 ```bash
 TEST_DATABASE_URL=postgresql://documind:documind@localhost:5432/documind_test uv run pytest -q
