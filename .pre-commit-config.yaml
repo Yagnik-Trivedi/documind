@@ -19,4 +19,6 @@ repos:
         args: [--maxkb=2000]
       - id: check-merge-conflict
       - id: end-of-file-fixer
+        exclude: ^apps/api/app/page/pdfjs/
       - id: trailing-whitespace
+        exclude: ^apps/api/app/page/pdfjs/

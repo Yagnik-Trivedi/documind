@@ -8,6 +8,8 @@ const el = (tag, props = {}, ...children) => {
 const note = (words) => ($("#note").textContent = words);
 let conversation = null;
 let openedFrom = null;
+let viewing = new AbortController(); // stops the PDF that is open
+const pdfs = new Set();
 
 async function api(path, options) {
   const r = await fetch(path, options);
@@ -23,6 +25,7 @@ const examples = ["What are the most important points?", "Who can apply, and who
 
 async function documents() {
   const docs = await (await api("documents")).json();
+  for (const d of docs) if (d.mime_type === "application/pdf") pdfs.add(d.id);
   $("#docs").replaceChildren(...docs.map((d) => {
     const title = el("button", { type: "button", className: "title" }, d.title);
     title.onclick = () => source({ document_id: d.id, title: d.title }, title);
@@ -87,11 +90,19 @@ function source(c, from) {
   $("#snippet").textContent = (c.snippet ?? "").replace(/\n+/g, "\n");
   $("#snippet").hidden = !c.snippet;
   $("#open").href = file;
-  $("#view").replaceChildren(el("iframe", { src: file, title: $("#where").textContent }));
   $("#source").hidden = false;
   $("#where").focus();
+  viewing.abort();
+  viewing = new AbortController();
+  const { signal } = viewing;
+  const plain = () => $("#view").replaceChildren(el("iframe", { src: file, title: $("#where").textContent }));
+  if (!c.snippet || !pdfs.has(c.document_id)) return plain();
+  $("#view").replaceChildren(el("p", { role: "status" }, "Opening the page…"));
+  import("./viewer.js").then(({ showPage }) => signal.aborted || showPage($("#view"), `documents/${c.document_id}/file`, c.page, c.snippet, signal))
+    .catch((e) => { if (!signal.aborted) { console.warn("Without a mark:", e); plain(); } });
 }
 const close = () => {
+  viewing.abort();
   $("#source").hidden = true;
   $("#view").replaceChildren();
   if (openedFrom?.ariaExpanded) openedFrom.ariaExpanded = "false";

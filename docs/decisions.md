@@ -65,3 +65,9 @@ keep no files: they are copied in again at every start.
 On the first day online `gemini-3.8-flash` did not start one answer within 100 seconds, and others report the same on busy days.
 `FAST_MODEL` now answers when `CHAT_MODEL` has not started within `LLM_PATIENCE_S`, or fails. Every answer is stored with the model
 that wrote it, so scores can leave these out. The public demo uses the fast model from the start.
+
+### D12: PDF.js shows the cited page (Jan 1)
+The viewer inside the browser can open a page but cannot mark words in it. [PDF.js](../apps/api/app/page/pdfjs/README.md) can, and it
+is the same on every browser. D9 says no build step, so a fixed version is in the repository with its licence (3 MB), and nothing
+comes from another website. It loads only when a cited page is opened. If it fails, the browser's own viewer is used as before.
+A passage that is not found, or is on the page twice, gets no mark: a wrong mark is worse than none.
