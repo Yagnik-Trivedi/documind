@@ -6,7 +6,7 @@ import pytest
 
 from app.rag.chunk import chunk_blocks, est_tokens
 from app.rag.citations import cited_markers, resolve
-from app.rag.parse import Block, parse_markdown
+from app.rag.parse import Block, _clean, parse_markdown, parse_pdf
 from app.rag.streaming import ThinkStripper
 
 
@@ -88,3 +88,81 @@ def test_fit_dim_truncates_matryoshka_and_renormalises():
         fit_dim([v], 768, "m", truncate=False)
     with pytest.raises(ValueError):
         fit_dim([v[:512]], 768, "m", truncate=True)  # never pad smaller vectors
+
+
+def test_clean_normalizes_unicode_and_strips_pdf_noise():
+    raw = "बहिष्\u200dकरण\uf0b7आवेदक\x07नाम _____।"
+    assert _clean(raw) == "बहिष्करण आवेदक नाम ।"
+    assert _clean("क\u093cल") == "क़ल"  # NFC normalized
+
+
+def test_parse_pdf_keeps_indic_danda_sentences_as_paras(tmp_path):
+    import pymupdf
+
+    pdf_path = tmp_path / "danda.pdf"
+    doc = pymupdf.open()
+    pg = doc.new_page()
+    pg.insert_text(
+        (72, 72), "General scheme body text for median body font size calibration. " * 2, fontsize=10
+    )
+    f_name = pg.get_fonts()[0][4]
+
+    def actualtext_line(s: str, y: int, sz: int) -> str:
+        hex_u = s.encode("utf-16-be").hex().upper()
+        return f"/Span <</ActualText <FEFF{hex_u}> >> BDC BT /{f_name} {sz} Tf 72 {y} Td (x) Tj ET EMC\n"
+
+    xref = pg.get_contents()[0]
+    stream = (
+        doc.xref_stream(xref)
+        + (
+            actualtext_line("योजना पात्रता", 620, 16)
+            + actualtext_line("परिवार का सदस्य सरकारी कर्मचारी न हो।", 580, 14)
+            + actualtext_line("दस हजार प्रति माह से अधिक आय न हो॥", 540, 14)
+        ).encode()
+    )
+    doc.update_stream(xref, stream)
+    doc.save(pdf_path)
+    doc.close()
+
+    blocks, pages = parse_pdf(pdf_path)
+    assert pages == 1
+    assert [(b.kind, b.text) for b in blocks[1:]] == [
+        ("heading", "योजना पात्रता"),
+        ("para", "परिवार का सदस्य सरकारी कर्मचारी न हो।"),
+        ("para", "दस हजार प्रति माह से अधिक आय न हो॥"),
+    ]
+
+
+def test_parse_pdf_recovers_actualtext_fallback(tmp_path, monkeypatch):
+    import pymupdf
+
+    pdf_path = tmp_path / "actualtext.pdf"
+    doc = pymupdf.open()
+    pg = doc.new_page()
+    pg.insert_text((72, 790), "Page 1 of 1", fontsize=10)
+    hindi = "प्रधानमंत्री उज्ज्वला योजना बहिष्करण मानदंड आय दस हजार से अधिक। " * 3
+    hex_utf16 = hindi.encode("utf-16-be").hex().upper()
+    f_name = pg.get_fonts()[0][4]
+    xref = pg.get_contents()[0]
+    stream = (
+        doc.xref_stream(xref)
+        + f"\n/Span <</ActualText <FEFF{hex_utf16}> >> BDC BT /{f_name} 10 Tf 72 150 Td (   ) Tj ET EMC\n".encode()
+    )
+    doc.update_stream(xref, stream)
+    doc.save(pdf_path)
+    doc.close()
+
+    orig_get_text = pymupdf.Page.get_text
+
+    def patched_get_text(self, option="text", *args, **kwargs):
+        res = orig_get_text(self, option, *args, **kwargs)
+        if option == "dict":
+            res["blocks"] = res["blocks"][:1]
+        return res
+
+    monkeypatch.setattr(pymupdf.Page, "get_text", patched_get_text)
+    blocks, pages = parse_pdf(pdf_path)
+    assert pages == 1
+    joined = " ".join(b.text for b in blocks)
+    assert "उज्ज्वला योजना" in joined
+    assert "Page 1 of 1" not in joined
