@@ -33,7 +33,8 @@ async def main(question: str, mode: str) -> None:
             elif ev.name == "citations":
                 print("\n\nSources:")
                 for c in ev.data:
-                    print(f"  [{c['marker']}] {c['title']}, p.{c['page']}  {c['section']}")
+                    page = f", p.{c['page']}" if c["page"] else ""
+                    print(f"  [{c['marker']}] {c['title']}{page}  {c['section']}")
             elif ev.name == "done":
                 d = ev.data
                 print(

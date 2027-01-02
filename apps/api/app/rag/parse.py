@@ -129,6 +129,57 @@ def _check_docx_archive(path: Path) -> None:
         raise ValueError("File does not look like a Word (.docx) document.") from None
 
 
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def _element_text(element) -> str:
+    """Run text in order, incl. tracked insertions/content controls; skip deletions/field codes."""
+    parts = []
+    for node in element.iter():
+        name = _local(node.tag)
+        if name in ("del", "moveFrom"):
+            # iter() still descends; mark subtree by checking ancestors below via delText skip
+            continue
+        if name == "t" and not any(_local(a.tag) in ("del", "moveFrom") for a in node.iterancestors()):
+            parts.append(node.text or "")
+        elif name in ("tab", "br", "cr"):
+            parts.append(" ")
+    return _clean("".join(parts))
+
+
+def _cell_text(cell) -> str:
+    parts = []
+    def walk(element):
+        for child in element:
+            name = _local(child.tag)
+            if name == "p":
+                text = _element_text(child)
+                if text:
+                    parts.append(text)
+            elif name == "tbl":
+                for row in Table(child, cell).rows:
+                    text = _row_text(row)
+                    if text:
+                        parts.append(text)
+            elif name == "sdt":
+                for sub in child:
+                    if _local(sub.tag) == "sdtContent":
+                        walk(sub)
+    walk(cell._tc)
+    return " ".join(parts)
+
+
+def _row_text(row) -> str:
+    cells, seen = [], set()
+    for cell in row.cells:
+        if id(cell._tc) in seen:  # merged cells repeat
+            continue
+        seen.add(id(cell._tc))
+        cells.append(_cell_text(cell))
+    return " | ".join(cells).strip(" |")
+
+
 def parse_docx(path: Path) -> list[Block]:
     """Headings, paragraphs and tables in document order. No page numbers: Word has none."""
     _check_docx_archive(path)
@@ -137,30 +188,39 @@ def parse_docx(path: Path) -> list[Block]:
     except Exception:
         raise ValueError("Could not read this Word file; it may be broken.") from None
     blocks: list[Block] = []
-    for item in document.iter_inner_content():
-        if isinstance(item, Paragraph):
-            text = _clean(item.text)
-            if not text:
-                continue
-            style = item.style.name if item.style is not None else ""
-            heading = re.fullmatch(r"Heading ([1-6])", style)
-            if heading:
-                blocks.append(Block(text, None, "heading", int(heading.group(1))))
-            elif style == "Title":
-                blocks.append(Block(text, None, "heading", 1))
-            else:
+
+    def add_paragraph(item: Paragraph) -> None:
+        text = _element_text(item._p)
+        if not text:
+            return
+        style = item.style.name if item.style is not None else ""
+        heading = re.fullmatch(r"Heading ([1-9])", style)
+        if heading:
+            blocks.append(Block(text, None, "heading", int(heading.group(1))))
+        elif style == "Title":
+            blocks.append(Block(text, None, "heading", 1))
+        else:
+            blocks.append(Block(text, None))
+
+    def add_table(item: Table) -> None:
+        for row in item.rows:
+            text = _row_text(row)
+            if text:
                 blocks.append(Block(text, None))
-        elif isinstance(item, Table):
-            for row in item.rows:
-                cells, seen = [], set()
-                for cell in row.cells:
-                    if id(cell._tc) in seen:  # merged cells repeat
-                        continue
-                    seen.add(id(cell._tc))
-                    cells.append(_clean(cell.text))
-                text = " | ".join(cells).strip(" |")
-                if text:
-                    blocks.append(Block(text, None))
+
+    def walk(element) -> None:
+        for child in element:
+            name = _local(child.tag)
+            if name == "p":
+                add_paragraph(Paragraph(child, document))
+            elif name == "tbl":
+                add_table(Table(child, document))
+            elif name == "sdt":  # content control wrapping paragraphs/tables
+                for sub in child:
+                    if _local(sub.tag) == "sdtContent":
+                        walk(sub)
+
+    walk(document.element.body)
     return blocks
 
 

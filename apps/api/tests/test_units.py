@@ -4,9 +4,9 @@ import itertools
 
 import pytest
 
+from app.rag import parse as parse_mod
 from app.rag.chunk import chunk_blocks, est_tokens
 from app.rag.citations import cited_markers, resolve
-from app.rag import parse as parse_mod
 from app.rag.parse import Block, parse_file, parse_markdown
 from app.rag.prompt import format_context
 from app.rag.streaming import ThinkStripper
@@ -153,3 +153,40 @@ def test_context_names_the_section_not_an_invented_page():
         }
     ]
     assert format_context(chunks) == "[1] (Notice, Notice > Eligibility)\nFarmers with land."
+
+
+def test_docx_tracked_insertions_controls_and_nested_tables(tmp_path):
+    from docx import Document
+    from docx.oxml import OxmlElement
+
+    doc = Document()
+    p = doc.add_paragraph("Fee is ")
+    ins = OxmlElement("w:ins")
+    run = OxmlElement("w:r")
+    t = OxmlElement("w:t")
+    t.text = "Rs 500"
+    run.append(t)
+    ins.append(run)
+    p._p.append(ins)
+    # body-level content control wrapping a paragraph
+    sdt = OxmlElement("w:sdt")
+    content = OxmlElement("w:sdtContent")
+    inner = doc.add_paragraph("Inside control.")
+    inner._p.getparent().remove(inner._p)
+    content.append(inner._p)
+    sdt.append(content)
+    doc.element.body.append(sdt)
+    doc.add_heading("Deep section", level=7)
+    table = doc.add_table(rows=1, cols=1)
+    cell = table.rows[0].cells[0]
+    cell.text = "Outer"
+    nested = cell.add_table(rows=1, cols=1)
+    nested.rows[0].cells[0].text = "Nested value"
+    path = tmp_path / "tracked.docx"
+    doc.save(path)
+    blocks, _ = parse_file(path)
+    texts = [b.text for b in blocks]
+    assert "Fee is Rs 500" in texts
+    assert "Inside control." in texts
+    assert ("heading", 7, "Deep section") in [(b.kind, b.level, b.text) for b in blocks]
+    assert any("Nested value" in text for text in texts)
