@@ -6,7 +6,9 @@ import pytest
 
 from app.rag.chunk import chunk_blocks, est_tokens
 from app.rag.citations import cited_markers, resolve
-from app.rag.parse import Block, parse_markdown
+from app.rag import parse as parse_mod
+from app.rag.parse import Block, parse_file, parse_markdown
+from app.rag.prompt import format_context
 from app.rag.streaming import ThinkStripper
 
 
@@ -88,3 +90,66 @@ def test_fit_dim_truncates_matryoshka_and_renormalises():
         fit_dim([v], 768, "m", truncate=False)
     with pytest.raises(ValueError):
         fit_dim([v[:512]], 768, "m", truncate=True)  # never pad smaller vectors
+
+
+def _make_docx(path):
+    from docx import Document
+
+    doc = Document()
+    doc.add_heading("Notice", level=1)
+    doc.add_paragraph("Applications open on Monday.")
+    table = doc.add_table(rows=2, cols=2)
+    table.rows[0].cells[0].text = "Scheme"
+    table.rows[0].cells[1].text = "Amount"
+    table.rows[1].cells[0].text = "PM-KISAN"
+    table.rows[1].cells[1].text = "Rs 6000"
+    doc.add_heading("Eligibility", level=2)
+    doc.add_paragraph("Farmers with land.")
+    doc.save(path)
+
+
+def test_docx_headings_paragraphs_and_tables_in_order(tmp_path):
+    path = tmp_path / "notice.docx"
+    _make_docx(path)
+    blocks, page_count = parse_file(path)
+    assert page_count is None  # Word has no fixed pages
+    assert [(b.kind, b.level, b.text) for b in blocks] == [
+        ("heading", 1, "Notice"),
+        ("para", 0, "Applications open on Monday."),
+        ("para", 0, "Scheme | Amount"),
+        ("para", 0, "PM-KISAN | Rs 6000"),
+        ("heading", 2, "Eligibility"),
+        ("para", 0, "Farmers with land."),
+    ]
+    assert all(b.page is None for b in blocks)
+    chunks = chunk_blocks(blocks)
+    assert chunks[-1].section_path == "Notice > Eligibility"
+    assert chunks[-1].page_start is None
+
+
+def test_docx_broken_file_gets_a_clear_message(tmp_path):
+    path = tmp_path / "broken.docx"
+    path.write_bytes(b"not a zip at all")
+    with pytest.raises(ValueError, match="does not look like a Word"):
+        parse_file(path)
+
+
+def test_docx_that_unpacks_too_large_is_rejected_before_parsing(tmp_path, monkeypatch):
+    path = tmp_path / "notice.docx"
+    _make_docx(path)
+    monkeypatch.setattr(parse_mod, "MAX_DOCX_UNPACKED_BYTES", 10)
+    with pytest.raises(ValueError, match="unpacks to"):
+        parse_file(path)
+
+
+def test_context_names_the_section_not_an_invented_page():
+    chunks = [
+        {
+            "title": "Notice",
+            "page_start": None,
+            "page_end": None,
+            "section_path": "Notice > Eligibility",
+            "content": "Farmers with land.",
+        }
+    ]
+    assert format_context(chunks) == "[1] (Notice, Notice > Eligibility)\nFarmers with land."

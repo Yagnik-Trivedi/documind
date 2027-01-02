@@ -48,6 +48,8 @@ async def upload(
         raise HTTPException(413, f"File larger than {settings.max_upload_mb} MB")
     if ext == ".pdf" and not data.startswith(b"%PDF-"):
         raise HTTPException(415, "File does not look like a PDF")
+    if ext == ".docx" and not data.startswith(b"PK\x03\x04"):
+        raise HTTPException(415, "File does not look like a Word (.docx) document")
 
     sha = hashlib.sha256(data).hexdigest()
     path = Path(settings.storage_dir) / f"{sha}{ext}"

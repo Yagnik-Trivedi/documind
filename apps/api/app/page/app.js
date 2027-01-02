@@ -26,7 +26,7 @@ async function documents() {
   $("#docs").replaceChildren(...docs.map((d) => {
     const title = el("button", { type: "button", className: "title" }, d.title);
     title.onclick = () => source({ document_id: d.id, title: d.title }, title);
-    const state = d.status === "ready" ? plural(d.page_count, "page") : d.error || words[d.status];
+    const state = d.status === "ready" ? (d.page_count ? plural(d.page_count, "page") : "Ready") : d.error || words[d.status];
     const item = el("li", {}, title, el("span", { className: d.status }, state));
     if (d.unread_pages.length) item.append(el("span", { className: "failed" }, `Scanned, could not be read: page${d.unread_pages.length === 1 ? "" : "s"} ${d.unread_pages.join(", ")}`));
     if (demo) return item;
@@ -83,7 +83,7 @@ function source(c, from) {
   openedFrom = from;
   if (from.className === "cite") from.ariaExpanded = "true";
   const file = `documents/${c.document_id}/file${c.page ? `#page=${c.page}` : ""}`;
-  $("#where").textContent = `${c.title}${c.page ? `, page ${c.page}` : ""}`;
+  $("#where").textContent = `${c.title}${c.page ? `, page ${c.page}` : c.section ? `, ${c.section}` : ""}`;
   $("#snippet").textContent = (c.snippet ?? "").replace(/\n+/g, "\n");
   $("#snippet").hidden = !c.snippet;
   $("#open").href = file;
@@ -106,7 +106,7 @@ function cite(answer, text, citations) {
   const linked = (words) => words.split(/(\[\d+(?:\s*,\s*\d+)*\])/).flatMap((part, i) => i % 2 === 0 ? [part] : part.match(/\d+/g).map((n) => {
     const c = citations.find((x) => x.marker === Number(n));
     if (!c) return "";
-    const b = el("button", { type: "button", className: "cite", title: c.title, ariaExpanded: "false", ariaLabel: `Source ${n}: ${c.title}${c.page ? `, page ${c.page}` : ""}` }, c.page ? `Page ${c.page}` : `Source ${n}`);
+    const b = el("button", { type: "button", className: "cite", title: c.title, ariaExpanded: "false", ariaLabel: `Source ${n}: ${c.title}${c.page ? `, page ${c.page}` : c.section ? `, ${c.section}` : ""}` }, c.page ? `Page ${c.page}` : c.section || `Source ${n}`);
     b.onclick = () => source(c, b);
     return b;
   }));

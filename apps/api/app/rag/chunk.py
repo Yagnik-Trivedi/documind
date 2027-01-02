@@ -18,8 +18,8 @@ from app.rag.parse import Block
 class Chunk:
     content: str
     section_path: str
-    page_start: int
-    page_end: int
+    page_start: int | None  # None for formats without fixed pages (Word)
+    page_end: int | None
     token_count: int
     ordinal: int
 
