@@ -88,3 +88,76 @@ def test_fit_dim_truncates_matryoshka_and_renormalises():
         fit_dim([v], 768, "m", truncate=False)
     with pytest.raises(ValueError):
         fit_dim([v[:512]], 768, "m", truncate=True)  # never pad smaller vectors
+
+
+def test_parse_pdf_ocr_only_on_scanned_pages_and_keeps_page_numbers(tmp_path, monkeypatch):
+    import pymupdf
+
+    from app.rag.parse import parse_pdf, unread_pages
+
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 72), "Digital page one.")
+    pic = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, 20, 20), False)
+    pic.clear_with(200)
+    doc.new_page().insert_image(pymupdf.Rect(0, 0, 200, 200), pixmap=pic)  # page 2: scan
+    doc.new_page()  # page 3: empty
+    pdf_path = tmp_path / "mixed.pdf"
+    doc.save(pdf_path)
+    doc.close()
+
+    ocr_calls = []
+
+    def fake_ocr(self, **kwargs):
+        ocr_calls.append((self.number + 1, kwargs))
+        return "ocr-tp"
+
+    orig_get_text = pymupdf.Page.get_text
+
+    def fake_get_text(self, option="text", *args, **kwargs):
+        if kwargs.get("textpage") == "ocr-tp":
+            return {
+                "blocks": [
+                    {
+                        "type": 0,
+                        "lines": [{"spans": [{"text": "Scanned page two.", "size": 12.0, "flags": 0}]}],
+                    }
+                ]
+            }
+        return orig_get_text(self, option, *args, **kwargs)
+
+    monkeypatch.setattr("app.rag.parse._ocr_language", lambda: "eng+hin")
+    monkeypatch.setattr(pymupdf.Page, "get_textpage_ocr", fake_ocr)
+    monkeypatch.setattr(pymupdf.Page, "get_text", fake_get_text)
+
+    blocks, page_count = parse_pdf(pdf_path)
+    assert page_count == 3
+    assert [c[0] for c in ocr_calls] == [2]
+    assert ocr_calls[0][1]["language"] == "eng+hin"
+    assert [(b.page, b.text) for b in blocks] == [(1, "Digital page one."), (2, "Scanned page two.")]
+    assert unread_pages(pdf_path, {b.page for b in blocks}) == []
+
+
+def test_parse_pdf_skips_ocr_gracefully_when_unavailable(tmp_path, monkeypatch):
+    import pymupdf
+
+    from app.rag.parse import _ocr_language, parse_pdf, unread_pages
+
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 72), "Digital page one.")
+    pic = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, 20, 20), False)
+    pic.clear_with(200)
+    doc.new_page().insert_image(pymupdf.Rect(0, 0, 200, 200), pixmap=pic)
+    pdf_path = tmp_path / "scan.pdf"
+    doc.save(pdf_path)
+    doc.close()
+
+    def missing_tessdata():
+        raise RuntimeError("No tessdata specified and Tesseract is not installed")
+
+    monkeypatch.setattr(pymupdf, "get_tessdata", missing_tessdata)
+    assert _ocr_language() is None
+
+    blocks, page_count = parse_pdf(pdf_path)
+    assert page_count == 2
+    assert [(b.page, b.text) for b in blocks] == [(1, "Digital page one.")]
+    assert unread_pages(pdf_path, {b.page for b in blocks}) == [2]

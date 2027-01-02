@@ -43,7 +43,7 @@ async def ingest_document(
         if not chunks:
             raise ValueError("No extractable text. Scanned PDFs need OCR (not supported yet).")
 
-        unread = await asyncio.to_thread(unread_pages, doc["storage_path"])
+        unread = await asyncio.to_thread(unread_pages, doc["storage_path"], {b.page for b in blocks})
         await _set_status(pool, doc_id, "embedding", page_count=page_count, unread_pages=unread)
         texts = [embedding_text(doc["title"], c) for c in chunks]
         vectors = await asyncio.to_thread(embedder.embed, texts)

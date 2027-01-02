@@ -3,11 +3,14 @@
 Page numbers are what make citations clickable, so every block keeps one.
 """
 
+import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
 import pymupdf  # PyMuPDF
+
+log = logging.getLogger("documind.parse")
 
 BOLD_FLAG = 16  # PyMuPDF span flag for bold text
 
@@ -51,30 +54,56 @@ def _body_size(size_chars: dict[float, int]) -> float:
     return 10.0
 
 
+def _ocr_language() -> str | None:
+    """Return Tesseract language string if Tesseract/tessdata is installed, else None."""
+    try:
+        tessdata = Path(pymupdf.get_tessdata())
+        langs = [lang for lang in ("eng", "hin", "guj") if (tessdata / f"{lang}.traineddata").is_file()]
+    except Exception:
+        return None
+    return "+".join(langs) if langs else None
+
+
+def _extract_page_blocks(
+    dict_blocks: list[dict], page_no: int, size_chars: dict[float, int]
+) -> list[tuple[str, int, float, bool]]:
+    raw: list[tuple[str, int, float, bool]] = []
+    for b in dict_blocks:
+        if b.get("type") != 0:  # 0 = text block; skip images
+            continue
+        lines, sizes, all_bold = [], [], True
+        for line in b["lines"]:
+            t = "".join(s["text"] for s in line["spans"]).strip()
+            if t:
+                lines.append(t)
+            for s in line["spans"]:
+                if s["text"].strip():
+                    sizes.append(s["size"])
+                    size_chars[round(s["size"], 1)] = size_chars.get(round(s["size"], 1), 0) + len(s["text"])
+                    all_bold = all_bold and bool(s["flags"] & BOLD_FLAG)
+        text = _clean(" ".join(lines))
+        if not text:
+            continue
+        raw.append((text, page_no, max(sizes), all_bold))
+    return raw
+
+
 def parse_pdf(path: Path) -> tuple[list[Block], int]:
     doc = pymupdf.open(path)
     raw: list[tuple[str, int, float, bool]] = []
     size_chars: dict[float, int] = {}  # font size -> number of characters set in it
+    ocr_lang = _ocr_language()
     for page_no, page in enumerate(doc, start=1):
-        for b in page.get_text("dict")["blocks"]:
-            if b.get("type") != 0:  # 0 = text block; skip images
-                continue
-            lines, sizes, all_bold = [], [], True
-            for line in b["lines"]:
-                t = "".join(s["text"] for s in line["spans"]).strip()
-                if t:
-                    lines.append(t)
-                for s in line["spans"]:
-                    if s["text"].strip():
-                        sizes.append(s["size"])
-                        size_chars[round(s["size"], 1)] = size_chars.get(round(s["size"], 1), 0) + len(
-                            s["text"]
-                        )
-                        all_bold = all_bold and bool(s["flags"] & BOLD_FLAG)
-            text = _clean(" ".join(lines))
-            if not text:
-                continue
-            raw.append((text, page_no, max(sizes), all_bold))
+        page_raw = _extract_page_blocks(page.get_text("dict")["blocks"], page_no, size_chars)
+        if not page_raw and ocr_lang and page.get_images():
+            try:
+                tp = page.get_textpage_ocr(language=ocr_lang, dpi=200, full=True)
+                page_raw = _extract_page_blocks(
+                    page.get_text("dict", textpage=tp)["blocks"], page_no, size_chars
+                )
+            except Exception:
+                log.debug("OCR failed on %s page %d", path, page_no, exc_info=True)
+        raw.extend(page_raw)
     page_count = doc.page_count
     doc.close()
 
@@ -91,12 +120,16 @@ def parse_pdf(path: Path) -> tuple[list[Block], int]:
     return blocks, page_count
 
 
-def unread_pages(path: str | Path) -> list[int]:
+def unread_pages(path: str | Path, read_pages: set[int] | None = None) -> list[int]:
     """Pages with a picture but no text, such as scans. Empty pages don't count."""
     if Path(path).suffix.lower() != ".pdf":
         return []
     with pymupdf.open(path) as doc:
-        return [n for n, page in enumerate(doc, start=1) if page.get_images() and not page.get_text().strip()]
+        return [
+            n
+            for n, page in enumerate(doc, start=1)
+            if page.get_images() and not page.get_text().strip() and (not read_pages or n not in read_pages)
+        ]
 
 
 def parse_markdown(text: str) -> list[Block]:
