@@ -101,17 +101,101 @@ const close = () => {
 $("#close").onclick = close;
 addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#source").hidden) close(); });
 
-// In the finished answer "[1, 2]" becomes a button for each source, **words** become bold and "* " starts a point
+
+// In the finished answer "[1, 2]" becomes a button for each source,
+// **words** become bold and "* " starts a point.
 function cite(answer, text, citations) {
-  const linked = (words) => words.split(/(\[\d+(?:\s*,\s*\d+)*\])/).flatMap((part, i) => i % 2 === 0 ? [part] : part.match(/\d+/g).map((n) => {
-    const c = citations.find((x) => x.marker === Number(n));
-    if (!c) return "";
-    const b = el("button", { type: "button", className: "cite", title: c.title, ariaExpanded: "false", ariaLabel: `Source ${n}: ${c.title}${c.page ? `, page ${c.page}` : ""}` }, c.page ? `Page ${c.page}` : `Source ${n}`);
-    b.onclick = () => source(c, b);
-    return b;
-  }));
-  answer.replaceChildren(...text.replace(/^(\s*)[*-] +/gm, "$1• ").split(/\*\*(.+?)\*\*/).flatMap((part, i) => i % 2 ? [el("b", {}, ...linked(part))] : linked(part)));
+  const linked = (words) =>
+    words.split(/(\[\d+(?:\s*,\s*\d+)*\])/).flatMap((part, i) =>
+      i % 2 === 0
+        ? [part]
+        : part.match(/\d+/g).map((n) => {
+            const c = citations.find((x) => x.marker === Number(n));
+            if (!c) return "";
+
+            const b = el(
+              "button",
+              {
+                type: "button",
+                className: "cite",
+                title: c.title,
+                ariaExpanded: "false",
+                ariaLabel: `Source ${n}: ${c.title}${c.page ? `, page ${c.page}` : ""}`,
+              },
+              c.page ? `Page ${c.page}` : `Source ${n}`
+            );
+
+            b.onclick = () => source(c, b);
+            return b;
+          })
+    );
+
+  answer.replaceChildren(
+    ...text
+      .replace(/^(\s*)[*-] +/gm, "$1• ")
+      .split(/\*\*(.+?)\*\*/)
+      .flatMap((part, i) =>
+        i % 2 ? [el("b", {}, ...linked(part))] : linked(part)
+      )
+  );
+
+  // Prepare a plain-text answer with its document sources.
+  const uniqueSources = [
+    ...new Map(citations.map((c) => [c.marker, c])).values(),
+  ].sort((a, b) => a.marker - b.marker);
+
+  const plainAnswer = text
+    .replace(/^(\s*)[*-] +/gm, "$1• ")
+    .replace(/\*\*(.+?)\*\*/g, "$1");
+
+  const sourceText = uniqueSources.length
+    ? "\n\nSources:\n" +
+      uniqueSources
+        .map(
+          (c) =>
+            `[${c.marker}] ${c.title}${c.page ? ` — Page ${c.page}` : ""}`
+        )
+        .join("\n")
+    : "";
+
+  const copyButton = el(
+    "button",
+    { type: "button", className: "plain" },
+    "Copy answer"
+  );
+
+  const status = el("span", { role: "status" });
+
+  copyButton.onclick = async () => {
+    copyButton.disabled = true;
+    status.className = "";
+    status.textContent = "Copying…";
+
+    try {
+      await navigator.clipboard.writeText(plainAnswer + sourceText);
+      status.textContent = "Copied answer and sources!";
+    } catch {
+      status.className = "failed";
+      status.textContent = "Could not copy. Please try again.";
+    } finally {
+      copyButton.disabled = false;
+    }
+  };
+
+  answer.append(
+    el(
+      "span",
+      {
+        className: "feedback",
+        role: "group",
+        ariaLabel: "Copy answer",
+      },
+      copyButton,
+      status
+    )
+  );
 }
+
 
 const welcome = $("#welcome");
 const bubble = (words) => el("p", { className: "question" }, words);
