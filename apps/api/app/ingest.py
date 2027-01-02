@@ -71,7 +71,7 @@ async def ingest_document(
                     rows,
                 )
         await _set_status(pool, doc_id, "ready", chunk_count=len(chunks))
-        log.info("ingested %s: %d pages, %d chunks", doc["title"], page_count, len(chunks))
+        log.info("ingested %s: %s pages, %d chunks", doc["title"], page_count, len(chunks))
         return len(chunks)
     except Exception as exc:
         log.exception("ingestion failed for %s", doc_id)

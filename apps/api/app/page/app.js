@@ -26,7 +26,7 @@ async function documents() {
   $("#docs").replaceChildren(...docs.map((d) => {
     const title = el("button", { type: "button", className: "title" }, d.title);
     title.onclick = () => source({ document_id: d.id, title: d.title }, title);
-    const state = d.status === "ready" ? plural(d.page_count, "page") : d.error || words[d.status];
+    const state = d.status === "ready" ? (d.page_count ? plural(d.page_count, "page") : "Ready") : d.error || words[d.status];
     const item = el("li", {}, title, el("span", { className: d.status }, state));
     if (d.unread_pages.length) item.append(el("span", { className: "failed" }, `Scanned, could not be read: page${d.unread_pages.length === 1 ? "" : "s"} ${d.unread_pages.join(", ")}`));
     if (demo) return item;
@@ -40,8 +40,8 @@ async function documents() {
   }));
   const ready = docs.filter((d) => d.status === "ready").length;
   $("#count").textContent = docs.length || "";
-  $("#hello").textContent = ready ? `${plural(ready, "document")} ready. Ask in your own words, and every answer names the page it came from.`
-    : docs.length ? "Your documents are being read. You can ask as soon as one is ready." : "Add a PDF, then ask about it in your own words. Every answer names the page it came from.";
+  $("#hello").textContent = ready ? `${plural(ready, "document")} ready. Ask in your own words, and every answer names the page or section it came from.`
+    : docs.length ? "Your documents are being read. You can ask as soon as one is ready." : "Add a document, then ask about it in your own words. Every answer names the page or section it came from.";
   $("#examples").hidden = !ready;
   $("#add").hidden = demo || docs.length > 0;
   if (docs.some((d) => !["ready", "failed"].includes(d.status))) setTimeout(() => documents().catch((e) => note(e.message)), 1500);
@@ -83,11 +83,18 @@ function source(c, from) {
   openedFrom = from;
   if (from.className === "cite") from.ariaExpanded = "true";
   const file = `documents/${c.document_id}/file${c.page ? `#page=${c.page}` : ""}`;
-  $("#where").textContent = `${c.title}${c.page ? `, page ${c.page}` : ""}`;
+  $("#where").textContent = `${c.title}${c.page ? `, page ${c.page}` : c.section ? `, ${c.section}` : ""}`;
   $("#snippet").textContent = (c.snippet ?? "").replace(/\n+/g, "\n");
   $("#snippet").hidden = !c.snippet;
   $("#open").href = file;
-  $("#view").replaceChildren(el("iframe", { src: file, title: $("#where").textContent }));
+  if (c.page) {
+    $("#open").textContent = "Open in a new tab";
+    $("#view").replaceChildren(el("iframe", { src: file, title: $("#where").textContent }));
+  } else {
+    // Browsers cannot preview Word files inline; the quoted text is above, original downloads.
+    $("#open").textContent = "Download the original file to check it";
+    $("#view").replaceChildren(el("p", {}, "This format has no page preview in the browser. The cited text is quoted above."));
+  }
   $("#source").hidden = false;
   $("#where").focus();
 }
@@ -106,7 +113,7 @@ function cite(answer, text, citations) {
   const linked = (words) => words.split(/(\[\d+(?:\s*,\s*\d+)*\])/).flatMap((part, i) => i % 2 === 0 ? [part] : part.match(/\d+/g).map((n) => {
     const c = citations.find((x) => x.marker === Number(n));
     if (!c) return "";
-    const b = el("button", { type: "button", className: "cite", title: c.title, ariaExpanded: "false", ariaLabel: `Source ${n}: ${c.title}${c.page ? `, page ${c.page}` : ""}` }, c.page ? `Page ${c.page}` : `Source ${n}`);
+    const b = el("button", { type: "button", className: "cite", title: c.title, ariaExpanded: "false", ariaLabel: `Source ${n}: ${c.title}${c.page ? `, page ${c.page}` : c.section ? `, ${c.section}` : ""}` }, c.page ? `Page ${c.page}` : c.section || `Source ${n}`);
     b.onclick = () => source(c, b);
     return b;
   }));

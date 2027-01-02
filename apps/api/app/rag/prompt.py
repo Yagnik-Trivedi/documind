@@ -23,13 +23,17 @@ Follow-up question: {question}"""
 def format_context(chunks: list[dict]) -> str:
     parts = []
     for i, c in enumerate(chunks, start=1):
-        pages = (
-            f"p.{c['page_start']}"
-            if c["page_start"] == c["page_end"]
-            else f"pp.{c['page_start']}-{c['page_end']}"
-        )
-        where = f", {c['section_path']}" if c["section_path"] else ""
-        parts.append(f"[{i}] ({c['title']}, {pages}{where})\n{c['content']}")
+        # Word files have no fixed pages: name the section, never an invented page.
+        pages = ""
+        if c["page_start"] is not None:
+            pages = (
+                f"p.{c['page_start']}"
+                if c["page_start"] == c["page_end"]
+                else f"pp.{c['page_start']}-{c['page_end']}"
+            )
+        where = c["section_path"] or ""
+        label = ", ".join(part for part in (c["title"], pages, where) if part)
+        parts.append(f"[{i}] ({label})\n{c['content']}")
     return "\n\n".join(parts)
 
 
